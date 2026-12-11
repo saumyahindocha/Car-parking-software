@@ -99,6 +99,9 @@ CPU. (It is only used by the alternative `onnx` engine; the installer enables it
 4. Install the site certificate on your PC (§2a), open `https://192.168.10.10`, log in as the admin, then in **Configuration**:
    * Site settings: lot name, GSTIN (if any), UPI VPA and payee name (used by the offline QR),
      receipt footer, cash limit, cash on/off, alert threshold, retention.
+   * Flat daily slabs (e.g. ₹30 up to 8 h, ₹40 up to 24 h, then a new day) for bikes and auto-rickshaws in
+     one step: `sudo docker compose exec backend python -m app.seed --day-slabs 30,40,8`. It adds a new
+     tariff version effective immediately and enables the AUTO class.
    * Tariffs and pass prices (defaults are seeded: ₹10 / 2 h, ₹5 per extra hour, ₹30 cap per 12 h,
      10 min grace; monthly pass ₹500; car class disabled).
    * Gates: direction per gate and time-of-day schedule; cameras (RTSP URLs, ROI, capture line,

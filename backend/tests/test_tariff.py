@@ -92,3 +92,19 @@ def test_tariff_in_force_at_entry_applies_mid_stay_change():
 def test_pure_utc_vs_ist_inputs_equivalent():
     e_utc = E.astimezone(timezone.utc)
     assert calculate_charge("BIKE", e_utc, e_utc + timedelta(hours=5), T) == ch(300)
+
+
+@pytest.mark.parametrize("minutes,rupees", [
+    (1, 30), (240, 30), (479, 30), (480, 30),              # up to 8 h: ₹30
+    (481, 40), (540, 40), (720, 40), (1439, 40), (1440, 40),  # over 8 h, up to 24 h: ₹40 in total
+    (1441, 70), (1800, 70), (1920, 70),                    # next day starts: ₹40 + ₹30
+    (1921, 80), (2880, 80), (2881, 110),
+])
+def test_day_slab_tariff_from_seed_preset(db, minutes, rupees):
+    """Two flat slabs per day (₹30 under 8 h, ₹40 up to 24 h, then a fresh day), for bikes and autos."""
+    from app.seed import apply_day_slab_tariff
+
+    bike, auto = apply_day_slab_tariff(db, 3000, 4000, 8)
+    assert (bike.vehicle_class, auto.vehicle_class) == ("BIKE", "AUTO")
+    assert calculate_charge("BIKE", E, E + timedelta(minutes=minutes), bike) == rupees * 100
+    assert calculate_charge("AUTO", E, E + timedelta(minutes=minutes), auto) == rupees * 100

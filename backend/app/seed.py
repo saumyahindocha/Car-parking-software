@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .db import Base, get_engine, session_scope
@@ -70,8 +70,43 @@ def seed_users(db: Session) -> None:
     db.flush()
 
 
+def apply_day_slab_tariff(db: Session, first_paise: int, day_paise: int, slab_hours: int = 8,
+                          classes: tuple[str, ...] = ("BIKE", "AUTO"), grace_minutes: int = 0) -> list[Tariff]:
+    """Two flat slabs per 24 h, as a new tariff version effective now (past stays keep their price).
+
+    Up to `slab_hours` costs `first_paise`; anything longer, up to 24 h, costs `day_paise` in total;
+    after 24 h a fresh day starts the same way (30 h = day_paise + first_paise).
+    Also creates and enables the AUTO (auto-rickshaw) class if it is listed and missing.
+    """
+    if not 0 < first_paise <= day_paise:
+        raise ValueError("need 0 < first slab price <= full-day price")
+    names = {"BIKE": "Two-wheeler", "AUTO": "Auto-rickshaw", "CAR": "Car"}
+    now = datetime.now(timezone.utc)
+    out = []
+    for code in classes:
+        vc = db.get(VehicleClass, code)
+        if vc is None:
+            vc = VehicleClass(code=code, name=names.get(code, code.title()), enabled=True)
+            db.add(vc)
+            db.flush()
+        vc.enabled = True
+        ver = (db.scalar(select(func.max(Tariff.version)).where(Tariff.vehicle_class == code)) or 0) + 1
+        t = Tariff(vehicle_class=code, version=ver, effective_from=now,
+                   first_slab_minutes=slab_hours * 60, first_slab_paise=first_paise,
+                   per_hour_paise=day_paise - first_paise, grace_minutes=grace_minutes,
+                   block_minutes=1440, block_cap_paise=day_paise,
+                   notes=f"Day slabs: ₹{first_paise // 100} up to {slab_hours} h, ₹{day_paise // 100} up to 24 h, then a new day")
+        db.add(t)
+        out.append(t)
+    db.flush()
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--day-slabs", metavar="FIRST,DAY,HOURS",
+                    help="set a two-slab daily tariff in rupees for BIKE and AUTO, e.g. 30,40,8 "
+                         "(₹30 up to 8 h, ₹40 up to 24 h, then a new day)")
     ap.add_argument("--create-all", action="store_true", help="create tables without alembic (dev only)")
     ap.add_argument("--users", action="store_true", help="also create demo users")
     args = ap.parse_args()
@@ -81,6 +116,10 @@ def main() -> None:
         seed_reference(db)
         if args.users:
             seed_users(db)
+        if args.day_slabs:
+            first, day, hours = (int(x) for x in args.day_slabs.split(","))
+            for t in apply_day_slab_tariff(db, first * 100, day * 100, hours):
+                print(f"tariff v{t.version} for {t.vehicle_class}: {t.notes}")
     print("seed complete")
 
 
